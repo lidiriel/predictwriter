@@ -39,6 +39,7 @@ from predictive.popup_layout import (
     find_window,
     is_vertical,
     parse_view_data,
+    uses_accessible_property,
     pick_edit_window,
     place,
     scroll_top,
@@ -74,14 +75,21 @@ def _role(name: str) -> int:
 class CaretLocator:
     """Finds the text cursor in pixels, relative to the component window.
 
-    Through the window's accessibility tree when LibreOffice gives it (25.2;
-    exact character positions); otherwise from Writer's view data (26.8 no
-    longer gives the tree, see popup_layout.caret_from_view).
+    Through the window's accessibility tree (exact character positions),
+    reached as LibreOffice ``version`` expects it (see
+    popup_layout.uses_accessible_property); if that fails, from Writer's view
+    data (popup_layout.caret_from_view).
     """
 
-    def __init__(self, component_window: Any, controller: Any = None) -> None:
+    def __init__(
+        self,
+        component_window: Any,
+        controller: Any = None,
+        version: Tuple[int, int] = (0, 0),
+    ) -> None:
         self._window = component_window
         self._controller = controller
+        self._accessible_property = uses_accessible_property(version)
         self._accessibility = True  # False once the window has refused it
         self._paragraph: Any = None  # cache: accessible paragraph with the caret
         self._doc_view: Any = None
@@ -146,11 +154,20 @@ class CaretLocator:
         if not self._accessibility:
             return None
         try:
+            if self._accessible_property:  # LibreOffice 26.2 and later
+                accessible = self._window.getProperty("XAccessible")
+                return accessible.getAccessibleContext()
             return self._window.getAccessibleContext()
-        except AttributeError:  # LibreOffice 26.8 and later
-            log.info(
-                "no accessibility interface on the document window: the cursor "
-                "is located from Writer's view data"
+        except Exception:
+            log.warning(
+                "no accessibility tree for the document window (%s): the "
+                "cursor is located from Writer's view data",
+                (
+                    "getProperty('XAccessible')"
+                    if self._accessible_property
+                    else "getAccessibleContext()"
+                ),
+                exc_info=True,
             )
             self._accessibility = False
             return None
@@ -289,6 +306,7 @@ class SuggestionPopup:
         component_window: Any,
         on_pick: Callable[[int], None],
         controller: Any = None,
+        version: Tuple[int, int] = (0, 0),
     ) -> None:
         self._ctx = ctx
         self._parent = component_window
@@ -298,7 +316,7 @@ class SuggestionPopup:
         self._numbers: List[Any] = []  # one number label per row (left gutter)
         self._status: Any = None  # "7-12 / 30" line, shown when scrollable
         self._visible = False
-        self.locator = CaretLocator(component_window, controller)
+        self.locator = CaretLocator(component_window, controller, version)
         # Position of the list's parent window in the component window.
         self._origin: Tuple[int, int] = (0, 0)
         # Current content (set by show()).

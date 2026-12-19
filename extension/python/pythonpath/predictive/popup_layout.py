@@ -114,10 +114,31 @@ def find_window(
     return None
 
 
-# Caret from Writer's view data (LibreOffice 26.8 and later) -----------------
-# LibreOffice 26.8 no longer gives UNO access to the accessibility tree of a
-# window, which located the cursor until then. Writer's controller still
-# returns its view data, "cursorX;cursorY;zoom;?;left;top;right;bottom;...":
+# Accessibility API of a window ------------------------------------------------
+# LibreOffice 26.2 changed how an extension reaches a window's accessibility
+# tree (release notes: "The AccessibleContext UNO API is gradually being
+# deprecated", tdf#168409; see also tdf#170929): window.getAccessibleContext()
+# is gone, window.getProperty("XAccessible") replaces it.
+ACCESSIBLE_PROPERTY_SINCE = (26, 2)
+
+
+def parse_version(text: str) -> Tuple[int, int]:
+    """``"26.8"`` or ``"26.8.3.1"`` -> ``(26, 8)``; ``(0, 0)`` if unknown."""
+    parts = str(text or "").strip().split(".")
+    try:
+        return int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+    except ValueError:
+        return 0, 0
+
+
+def uses_accessible_property(version: Tuple[int, int]) -> bool:
+    """True if this LibreOffice gives a window's accessibility as a property."""
+    return version >= ACCESSIBLE_PROPERTY_SINCE
+
+
+# Caret from Writer's view data (fallback) -------------------------------------
+# Used when the accessibility tree cannot be reached (it is being deprecated,
+# see above). Writer's controller returns its view data, "cursorX;cursorY;zoom;?;left;top;right;bottom;...":
 # the cursor's top-left corner and the visible document area, in twips
 # (1/1440 inch), in document coordinates. The text area (edit window) shows
 # exactly that visible area, so pixels = (twips - visible corner) * scale,

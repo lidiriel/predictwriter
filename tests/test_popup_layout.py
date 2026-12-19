@@ -142,3 +142,16 @@ def test_caret_from_view_matches_the_real_caret():
     caret, _ = layout.caret_from_view(view, EDIT, 12)
     assert (caret.x, caret.y) == (911, 26 + 555)
     assert abs(caret.height - 19) <= 1
+
+
+def test_accessibility_api_by_version():
+    assert layout.parse_version("26.8") == (26, 8)
+    assert layout.parse_version("26.8.3.1") == (26, 8)
+    assert layout.parse_version("7") == (7, 0)
+    assert layout.parse_version("") == (0, 0)
+    assert layout.parse_version("dev") == (0, 0)
+    assert not layout.uses_accessible_property((25, 2))
+    assert not layout.uses_accessible_property((25, 8))
+    assert layout.uses_accessible_property((26, 2))
+    assert layout.uses_accessible_property((26, 8))
+    assert layout.uses_accessible_property((27, 0))

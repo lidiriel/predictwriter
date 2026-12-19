@@ -59,7 +59,13 @@ from predictive.engine import SENTENCE_END, Engine
 from predictive.nextword import NextWordPredictor, model_info
 from predictive.logsetup import LOGGER_NAME, setup_logging
 from predictive.popup import NUMBERS_HIDE, NUMBERS_LEFT, ListFont, SuggestionPopup
-from predictive.popup_layout import POSITION_NONE, POSITIONS, page_move, page_top
+from predictive.popup_layout import (
+    POSITION_NONE,
+    POSITIONS,
+    page_move,
+    page_top,
+    parse_version,
+)
 from predictive.settings import Settings
 from predictive.textutil import MAX_LOOKBEHIND, extract_context
 from predictive.worker import PredictionWorker
@@ -87,6 +93,23 @@ def user_data_dir(ctx: Any) -> str:
     subst = smgr.createInstanceWithContext("com.sun.star.util.PathSubstitution", ctx)
     user_url = subst.substituteVariables("$(user)", True)
     return uno.fileUrlToSystemPath(user_url.rstrip("/") + "/predictive-writer")
+
+
+def libreoffice_version(ctx: Any) -> Tuple[int, int]:
+    """LibreOffice's version, e.g. ``(26, 8)``; ``(0, 0)`` if unknown."""
+    try:
+        provider = ctx.getServiceManager().createInstanceWithContext(
+            "com.sun.star.configuration.ConfigurationProvider", ctx
+        )
+        arg = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+        arg.Name, arg.Value = "nodepath", "/org.openoffice.Setup/Product"
+        access = provider.createInstanceWithArguments(
+            "com.sun.star.configuration.ConfigurationAccess", (arg,)
+        )
+        return parse_version(str(access.getByName("ooSetupVersion")))
+    except Exception:
+        log.debug("cannot read the LibreOffice version", exc_info=True)
+        return 0, 0
 
 
 def ui_language(ctx: Any) -> str:
@@ -467,7 +490,11 @@ class ViewSession(unohelper.Base, XKeyHandler, XSelectionChangeListener):
         if self._popup is None:
             window = self.controller.getFrame().getComponentWindow()
             self._popup = SuggestionPopup(
-                self.app.ctx, window, self.pick_by_mouse, self.controller
+                self.app.ctx,
+                window,
+                self.pick_by_mouse,
+                self.controller,
+                self.app.lo_version,
             )
         start = time.perf_counter()
         shown = self._popup.show(
@@ -913,6 +940,7 @@ class App:
         self.ctx = ctx
         self.data_dir = user_data_dir(ctx)
         i18n.set_language(ui_language(ctx))
+        self.lo_version = libreoffice_version(ctx)
         self.settings = Settings(os.path.join(self.data_dir, "settings.json"))
         self.debug = False
         self.engine = Engine()
@@ -1037,8 +1065,9 @@ class App:
 
     def start(self) -> None:
         log.info(
-            "%s starting (enabled=%s, language=%s, interface=%s)",
+            "%s starting in LibreOffice %s (enabled=%s, language=%s, interface=%s)",
             buildinfo.describe(translated=False),
+            "%d.%d" % self.lo_version,
             self.enabled,
             self.language,
             i18n.language(),
