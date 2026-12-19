@@ -195,6 +195,12 @@ def test_update_information_file():
     assert (
         href == build_oxt.REPO_URL + "/releases/download/v1.4/predictive-writer-1.4.oxt"
     )
+    # Publisher link of the update window: the one of description.xml.
+    name = root.find("u:publisher/u:name", ns)
+    assert name.text == "Ludovic Mercier"
+    assert name.get("{%s}href" % ns["x"]) == build_oxt.REPO_URL
+    notes = root.find("u:release-notes/u:src", ns).get("{%s}href" % ns["x"])
+    assert notes == build_oxt.REPO_URL + "/releases/tag/v1.4"
 
 
 def test_icon_is_declared_and_present():

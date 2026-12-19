@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from xml.sax.saxutils import escape
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -183,6 +184,9 @@ UPDATE_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
   <update-download>
     <src xlink:href="%(download)s"/>
   </update-download>
+  <publisher>
+    <name xlink:href="%(publisher_url)s" lang="en">%(publisher)s</name>
+  </publisher>
   <release-notes>
     <src xlink:href="%(notes)s" lang="en"/>
   </release-notes>
@@ -199,11 +203,29 @@ def identifier(src: Path) -> str:
     return match.group(1)
 
 
+def publisher(src: Path) -> tuple:
+    """``(name, url)`` of the publisher declared in ``description.xml``.
+
+    Copied into the update file: the update window of the Extension Manager
+    shows its publisher link from there, not from the installed extension.
+    """
+    text = (src / "description.xml").read_text(encoding="utf-8")
+    match = re.search(
+        r'<publisher>\s*<name\s+xlink:href="([^"]*)"[^>]*>([^<]+)</name>', text
+    )
+    if not match:
+        raise ValueError("no <publisher><name xlink:href=...> in description.xml")
+    return match.group(2).strip(), match.group(1)
+
+
 def update_xml(src: Path, version: str) -> str:
     """Contents of ``predictive-writer.update.xml`` for a release."""
     tag_url = "%s/releases/download/v%s" % (REPO_URL, version)
+    name, url = publisher(src)
     return UPDATE_TEMPLATE % {
         "identifier": identifier(src),
+        "publisher": escape(name),
+        "publisher_url": escape(url, {'"': "&quot;"}),
         "version": version,
         "download": "%s/predictive-writer-%s.oxt" % (tag_url, version),
         "notes": "%s/releases/tag/v%s" % (REPO_URL, version),
