@@ -8,8 +8,12 @@
   <display-name>
     <name lang="en">Predictive Writer</name>
   </display-name>
+  <!-- Shown in Tools > Extension Manager (42 x 42 PNG made from icon.svg). -->
+  <icon>
+    <default xlink:href="images/icon.png"/>
+  </icon>
   <publisher>
-    <name xlink:href="https://github.com/lidiriel/predictwriter" lang="en">Predictive Writer</name>
+    <name xlink:href="https://github.com/lidiriel/predictwriter" lang="en">Ludovic Mercier</name>
   </publisher>
   <!-- Tools > Extension Manager > Check for Updates reads this file: each
        GitHub release has one (written by tools/build_oxt.py), and

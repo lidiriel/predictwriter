@@ -195,3 +195,18 @@ def test_update_information_file():
     assert (
         href == build_oxt.REPO_URL + "/releases/download/v1.4/predictive-writer-1.4.oxt"
     )
+
+
+def test_icon_is_declared_and_present():
+    """Tools > Extension Manager shows images/icon.png (42 x 42 PNG)."""
+    import struct
+
+    src = ROOT / "extension"
+    description = (src / "description.xml").read_text(encoding="utf-8")
+    href = re.search(r'<icon>\s*<default xlink:href="([^"]+)"', description)
+    assert href and href.group(1) == "images/icon.png"
+    data = (src / href.group(1)).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", data[16:24])  # IHDR
+    assert (width, height) == (42, 42)
+    assert (src / "images" / "icon.svg").exists()  # the source

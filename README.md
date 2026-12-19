@@ -276,6 +276,17 @@ To publish a release, push a version tag; the workflow builds the `.oxt` with th
 version (it fetches the whole history and tags) and creates a GitHub Release with the
 `.oxt` attached. It refuses if the pushed tag is not the version tag of its commit.
 
+### Icon
+
+The icon shown in **Tools → Extension Manager** is `extension/images/icon.png`
+(42 × 42), drawn for this project in `extension/images/icon.svg` (MPL 2.0 like the rest).
+After editing the SVG:
+
+```bash
+inkscape extension/images/icon.svg --export-type=png \
+    --export-filename=extension/images/icon.png -w 42 -h 42
+```
+
 ### Word lists
 
 Only needed to regenerate `extension/data/`:
