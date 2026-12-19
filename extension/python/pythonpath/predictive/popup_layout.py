@@ -112,3 +112,70 @@ def find_window(
                 return child, (x, y)
             stack.append((child, x, y))
     return None
+
+
+# Caret from Writer's view data (LibreOffice 26.8 and later) -----------------
+# LibreOffice 26.8 no longer gives UNO access to the accessibility tree of a
+# window, which located the cursor until then. Writer's controller still
+# returns its view data, "cursorX;cursorY;zoom;?;left;top;right;bottom;...":
+# the cursor's top-left corner and the visible document area, in twips
+# (1/1440 inch), in document coordinates. The text area (edit window) shows
+# exactly that visible area, so pixels = (twips - visible corner) * scale,
+# with scale = edit window width / visible width (it includes the zoom and
+# the screen resolution). Measured with LibreOffice 26.8.3 against the real
+# caret: within one pixel.
+LINE_HEIGHT_FACTOR = 1.17  # caret height / font size (measured: 1.16-1.19)
+
+
+class ViewData(NamedTuple):
+    cursor_x: int
+    cursor_y: int
+    zoom: int
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
+def parse_view_data(text: str) -> Optional[ViewData]:
+    """Writer's ``controller.getViewData()`` string, or None if unknown."""
+    try:
+        values = [int(v) for v in str(text).split(";")[:7]]
+    except ValueError:
+        return None
+    if len(values) < 7:
+        return None
+    data = ViewData(*values)
+    if data.right <= data.left or data.bottom <= data.top:
+        return None
+    return data
+
+
+def pick_edit_window(
+    windows: Any, view: ViewData, tolerance: float = 0.01
+) -> Optional[Rect]:
+    """The text area among ``windows`` (Rects in the component window).
+
+    It is the largest window with the visible area's proportions.
+    """
+    ratio = (view.right - view.left) / (view.bottom - view.top)
+    best: Optional[Rect] = None
+    for rect in windows:
+        if rect.width < 50 or rect.height < 50:
+            continue
+        if abs((rect.width / rect.height) / ratio - 1) > tolerance:
+            continue
+        if best is None or rect.width > best.width:
+            best = rect
+    return best
+
+
+def caret_from_view(
+    view: ViewData, edit: Rect, char_height_pt: float
+) -> Tuple[Rect, Rect]:
+    """``(caret, area)``: cursor line and text area, in component-window pixels."""
+    scale = edit.width / float(view.right - view.left)
+    x = edit.x + (view.cursor_x - view.left) * scale
+    y = edit.y + (view.cursor_y - view.top) * scale
+    height = char_height_pt * 20 * LINE_HEIGHT_FACTOR * scale  # pt -> twips -> px
+    return Rect(int(round(x)), int(round(y)), 0, max(1, int(round(height)))), edit

@@ -32,7 +32,17 @@ import unohelper
 from com.sun.star.awt import XMouseListener
 
 from predictive.logsetup import LOGGER_NAME
-from predictive.popup_layout import Rect, find_window, is_vertical, place, scroll_top
+from predictive.popup_layout import (
+    POSITION_BOTTOM,
+    Rect,
+    caret_from_view,
+    find_window,
+    is_vertical,
+    parse_view_data,
+    pick_edit_window,
+    place,
+    scroll_top,
+)
 
 log = logging.getLogger(LOGGER_NAME + ".popup")
 
@@ -62,13 +72,23 @@ def _role(name: str) -> int:
 
 
 class CaretLocator:
-    """Finds the text cursor in pixels, relative to the component window."""
+    """Finds the text cursor in pixels, relative to the component window.
 
-    def __init__(self, component_window: Any) -> None:
+    Through the window's accessibility tree when LibreOffice gives it (25.2;
+    exact character positions); otherwise from Writer's view data (26.8 no
+    longer gives the tree, see popup_layout.caret_from_view).
+    """
+
+    def __init__(self, component_window: Any, controller: Any = None) -> None:
         self._window = component_window
+        self._controller = controller
+        self._accessibility = True  # False once the window has refused it
         self._paragraph: Any = None  # cache: accessible paragraph with the caret
         self._doc_view: Any = None
         self._document_role = _role("DOCUMENT_TEXT")
+        # False when the cursor cannot be located at all: the list then
+        # falls back to a bar at the bottom of the window.
+        self.available = True
 
     def locate(self, word_length: int = 0) -> Optional[Tuple[Rect, Rect, int]]:
         """Return ``(caret, text_area, word_x)`` or None if not found.
@@ -76,9 +96,19 @@ class CaretLocator:
         ``caret`` is the cursor line (x of the cursor, top, line height);
         ``text_area`` the visible document area; ``word_x`` the x of the first
         letter of the ``word_length`` characters left of the cursor (the word
-        being typed), or the cursor's x when ``word_length`` is 0.
+        being typed), or the cursor's x when ``word_length`` is 0; None when
+        it is not known (view data: the caller measures the typed letters).
         """
-        root = self._window.getAccessibleContext()
+        root = self._accessible_root()
+        if root is None:
+            located = self._locate_from_view()
+            if located is None and self.available:
+                log.warning(
+                    "the cursor cannot be located (no accessibility, no view "
+                    "data): the list is shown as a bar"
+                )
+            self.available = located is not None
+            return located
         origin = root.getLocationOnScreen()
         doc_view = self._document_view(root)
         if doc_view is None:
@@ -110,6 +140,61 @@ class CaretLocator:
         if word_length > 0 and 0 <= start < paragraph.getCharacterCount():
             word_x = para_loc.X - origin.X + paragraph.getCharacterBounds(start).X
         return caret, area, word_x
+
+    def _accessible_root(self) -> Any:
+        """Accessible context of the document window, or None."""
+        if not self._accessibility:
+            return None
+        try:
+            return self._window.getAccessibleContext()
+        except AttributeError:  # LibreOffice 26.8 and later
+            log.info(
+                "no accessibility interface on the document window: the cursor "
+                "is located from Writer's view data"
+            )
+            self._accessibility = False
+            return None
+
+    def _locate_from_view(self) -> Optional[Tuple[Rect, Rect, Optional[int]]]:
+        if self._controller is None:
+            return None
+        try:
+            view = parse_view_data(self._controller.getViewData())
+            if view is None:
+                return None
+            edit = pick_edit_window(self._child_windows(), view)
+            if edit is None:
+                return None
+            height = float(self._controller.getViewCursor().CharHeight)
+        except Exception:
+            log.debug("cursor from the view data failed", exc_info=True)
+            return None
+        caret, area = caret_from_view(view, edit, height)
+        return caret, area, None
+
+    def _child_windows(self) -> List[Rect]:
+        """Every sub-window of the component window, in its coordinates."""
+        found: List[Rect] = []
+        stack = [(self._window, 0, 0)]
+        while stack and len(found) < 500:
+            window, ox, oy = stack.pop()
+            try:
+                children = window.getWindows()
+            except Exception:
+                continue
+            for child in children:
+                try:
+                    r = child.getPosSize()
+                except Exception:
+                    continue
+                found.append(Rect(ox + r.X, oy + r.Y, r.Width, r.Height))
+                stack.append((child, ox + r.X, oy + r.Y))
+        return found
+
+    def window_area(self) -> Rect:
+        """The whole document window, relative to itself (fallback area)."""
+        size = self._window.getPosSize()
+        return Rect(0, 0, size.Width, size.Height)
 
     def _document_view(self, root: Any) -> Any:
         if self._doc_view is not None:
@@ -199,7 +284,11 @@ class SuggestionPopup:
     """
 
     def __init__(
-        self, ctx: Any, component_window: Any, on_pick: Callable[[int], None]
+        self,
+        ctx: Any,
+        component_window: Any,
+        on_pick: Callable[[int], None],
+        controller: Any = None,
     ) -> None:
         self._ctx = ctx
         self._parent = component_window
@@ -209,7 +298,7 @@ class SuggestionPopup:
         self._numbers: List[Any] = []  # one number label per row (left gutter)
         self._status: Any = None  # "7-12 / 30" line, shown when scrollable
         self._visible = False
-        self.locator = CaretLocator(component_window)
+        self.locator = CaretLocator(component_window, controller)
         # Position of the list's parent window in the component window.
         self._origin: Tuple[int, int] = (0, 0)
         # Current content (set by show()).
@@ -318,6 +407,12 @@ class SuggestionPopup:
         Returns False if the cursor could not be located (list not shown).
         """
         located = self.locator.locate(len(typed))
+        if located is None and not self.locator.available:
+            # No accessibility: a bar at the bottom of the document window.
+            area = self.locator.window_area()
+            caret = Rect(area.x, area.y + area.height, 0, 1)
+            located = caret, area, area.x
+            position = POSITION_BOTTOM
         if located is None:
             self.hide()
             return False
@@ -328,12 +423,16 @@ class SuggestionPopup:
         ox, oy = self._origin
         self._caret = Rect(caret.x - ox, caret.y - oy, caret.width, caret.height)
         self._area = Rect(area.x - ox, area.y - oy, area.width, area.height)
-        self._word_x = word_x - ox
+        # word_x None (view data): the typed letters end at the cursor.
+        self._word_x = None if word_x is None else word_x - ox
         self._numbers_mode = (
             numbers if numbers in (NUMBERS_HIDE, NUMBERS_LEFT) else NUMBERS_HIDE
         )
         self._font = font if is_vertical(position) else None
         self._apply_font()
+        if self._word_x is None:
+            typed_width = self._measure_word(typed) - TEXT_INSET - PAD_X if typed else 0
+            self._word_x = self._caret.x - typed_width
         self._words = list(words)
         self._rows = max(1, min(rows, MAX_ITEMS))
         self._position = position

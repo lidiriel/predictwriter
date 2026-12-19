@@ -466,7 +466,9 @@ class ViewSession(unohelper.Base, XKeyHandler, XSelectionChangeListener):
             return
         if self._popup is None:
             window = self.controller.getFrame().getComponentWindow()
-            self._popup = SuggestionPopup(self.app.ctx, window, self.pick_by_mouse)
+            self._popup = SuggestionPopup(
+                self.app.ctx, window, self.pick_by_mouse, self.controller
+            )
         start = time.perf_counter()
         shown = self._popup.show(
             pending.words,

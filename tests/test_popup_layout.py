@@ -1,5 +1,6 @@
 """Tests for predictive.popup_layout."""
 
+from predictive import popup_layout as layout
 from predictive.popup_layout import GAP, Rect, find_window, place
 
 AREA = Rect(20, 40, 800, 500)  # text area: x 20..820, y 40..540
@@ -99,3 +100,45 @@ def test_page_top():
     assert page_top(20, 1, 6, 30) == 24  # last page is full
     assert page_top(4, -1, 6, 30) == 0
     assert page_top(0, 1, 6, 4) == 0  # everything fits
+
+
+# Caret from Writer's view data (LibreOffice 26.8): values measured in
+# LibreOffice 26.8.3, zoom 140 %, text area 2488 x 1256 at (0, 26).
+VIEW = "9796;1418;140;0;51;26646;13497;0;0"
+EDIT = layout.Rect(0, 26, 2488, 1256)
+
+
+def test_parse_view_data():
+    v = layout.parse_view_data(VIEW)
+    assert v == layout.ViewData(9796, 1418, 140, 0, 51, 26646, 13497)
+    assert layout.parse_view_data("") is None
+    assert layout.parse_view_data("1;2;3") is None
+    assert layout.parse_view_data("a;b;c;d;e;f;g") is None
+    assert layout.parse_view_data("0;0;100;0;0;0;0;0") is None  # empty area
+
+
+def test_pick_edit_window():
+    v = layout.parse_view_data(VIEW)
+    windows = [
+        layout.Rect(0, 0, 2500, 1282),  # whole window (rulers, scrollbars)
+        layout.Rect(0, 26, 26, 1256),  # vertical ruler
+        EDIT,
+        layout.Rect(0, 0, 2488, 26),  # horizontal ruler
+        layout.Rect(10, 10, 20, 10),
+    ]
+    assert layout.pick_edit_window(windows, v) == EDIT
+    assert layout.pick_edit_window(windows[:2], v) is None
+
+
+def test_caret_from_view_matches_the_real_caret():
+    # Real caret (AT-SPI, relative to the text area): x 915, y 128, 26 high.
+    caret, area = layout.caret_from_view(layout.parse_view_data(VIEW), EDIT, 12)
+    assert area == EDIT
+    assert abs(caret.x - (0 + 915)) <= 1
+    assert abs(caret.y - (26 + 128)) <= 1
+    assert abs(caret.height - 26) <= 1
+    # Scrolled down, zoom 100 %: the visible area moves, the formula holds.
+    view = layout.parse_view_data("13667;53378;100;0;45051;37305;63876;0;0")
+    caret, _ = layout.caret_from_view(view, EDIT, 12)
+    assert (caret.x, caret.y) == (911, 26 + 555)
+    assert abs(caret.height - 19) <= 1

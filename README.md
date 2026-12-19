@@ -187,8 +187,12 @@ attribution recorded in its `_meta` table (source, dump date, licence).
   mouse-wheel event for the list.
 - **The list does not follow scrolling:** if you scroll with the mouse wheel while the
   list is open, it stays where it was until the next key.
-- **The list uses LibreOffice's accessibility interface** to find the cursor on screen
-  (the text API does not expose it). It is clipped to the document area.
+- **Finding the cursor on screen:** the text API does not give its position in pixels.
+  With LibreOffice 25.2 the extension reads it from LibreOffice's accessibility
+  interface; LibreOffice 26.8 no longer offers that to extensions, so it computes it
+  from Writer's view data (cursor and visible area), to within a pixel. If neither
+  works, the list is shown as a bar at the bottom of the window. It is clipped to the
+  document area.
 - **Startup:** the French list (450k word forms with their grammar data) loads in the
   background in about 4–6 s and uses about 26 MB of memory. There are no suggestions
   until it has loaded.
